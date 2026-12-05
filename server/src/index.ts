@@ -6,6 +6,7 @@ import cors from "cors";
 import { z } from "zod";
 import { Prisma, PrismaClient } from "../prisma/generated/index.js";
 import cookieParser from "cookie-parser";
+import { createAvailabilityRouter } from "./availability.js";
 import {
   hashPassword,
   comparePassword,
@@ -248,8 +249,7 @@ app.get("/api/me", requireAuth, async (req: AuthenticatedRequest, res) => {
   res.json(user);
 });
 
-app.get("/api/availability", async (req, res) => {});
-app.post("/api/availability", async (req, res) => {});
+app.use("/api", createAvailabilityRouter(prisma));
 
 app.get("/api/health", async (_req, res) => {
   try {
