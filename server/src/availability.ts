@@ -1,7 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { Router } from "express";
 import { z } from "zod";
-import { Prisma, type PrismaClient } from "../prisma/generated/index.js";
+import { Prisma, type PrismaClient, type Slot } from "../prisma/generated/index.js";
 import { requireAuth, type AuthenticatedRequest } from "./auth.js";
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -93,7 +93,7 @@ function slotCandidates(
   now: number,
 ) {
   const rules = new Map(tenant.availabilityRules.map((rule) => [rule.weekday, rule]));
-  const slots = new Map<number, Prisma.SlotCreateManyInput>();
+  const slots = new Map<number, Pick<Slot, "tenantId" | "startsAt" | "endsAt">>();
   const slotMinutes = slotDurationSchema.parse(tenant.slotMinutes);
   const durationMs = slotMinutes * 60_000;
 
@@ -110,7 +110,7 @@ function slotCandidates(
 
       // Use the first occurrence of a repeated time. Skip nonexistent wall times
       // and windows where an offset change would alter the appointment duration.
-      if (start.epochMilliseconds < now ||
+      if (start.epochMilliseconds <= now ||
           end.epochMilliseconds - start.epochMilliseconds !== durationMs ||
           !start.toPlainDateTime().equals(localStart) ||
           !end.toPlainDateTime().equals(localEnd)) continue;
@@ -184,19 +184,26 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
       const slots = slotCandidates(tenant, parsed.data, Date.now());
       if (slots.size === 0) return 0;
 
-      // Keep the existence check and insert together so concurrent generation
+      const candidates = [...slots.values()];
+      const earliestStart = new Date(Math.min(...slots.keys()));
+      const latestEnd = new Date(Math.max(...candidates.map(({ endsAt }) => endsAt.getTime())));
+
+      // Keep the overlap check and insert together so concurrent generation
       // retries against the winning transaction's committed slots.
       const existing = await tx.slot.findMany({
         where: {
           tenantId: tenant.id,
-          startsAt: { in: [...slots.keys()].map((timestamp) => new Date(timestamp)) },
+          startsAt: { lt: latestEnd },
+          endsAt: { gt: earliestStart },
         },
-        select: { startsAt: true },
+        select: { startsAt: true, endsAt: true },
       });
-      for (const slot of existing) slots.delete(slot.startsAt.getTime());
-      if (slots.size === 0) return 0;
+      const available = candidates.filter(({ startsAt, endsAt }) =>
+        !existing.some((slot) => slot.startsAt < endsAt && slot.endsAt > startsAt),
+      );
+      if (available.length === 0) return 0;
 
-      const result = await tx.slot.createMany({ data: [...slots.values()] });
+      const result = await tx.slot.createMany({ data: available });
       return result.count;
     });
     if (created === null) {

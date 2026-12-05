@@ -65,7 +65,7 @@ const loginSchema = z.object({
 
 app.get("/api/slots", async (_req, res) => {
   const slots = await prisma.slot.findMany({
-    where: { booking: { is: null } },
+    where: { startsAt: { gt: new Date() }, booking: { is: null } },
     orderBy: { startsAt: "asc" },
     select: {
       id: true,
@@ -97,6 +97,10 @@ app.post("/api/bookings", async (req, res) => {
   const slot = await prisma.slot.findUnique({ where: { id: slotId } });
   if (!slot) {
     res.status(404).json({ error: "Slot not found" });
+    return;
+  }
+  if (slot.startsAt.getTime() <= Date.now()) {
+    res.status(409).json({ error: "Slot has already started" });
     return;
   }
 

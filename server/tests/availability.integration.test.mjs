@@ -143,6 +143,38 @@ test("availability persists and generated slots use the existing guest booking f
   assert.deepEqual(await request("POST", "/slots/generate", 201, { body: range }), { created: 0 });
   assert.deepEqual(await list(), publicSlots.slice(1));
 
+  const saturday = { from: range.from, to: range.from };
+  await request("PUT", "/availability", 200, {
+    body: { timezone, slotMinutes: 15, rules: [{ weekday: 6, startMin: 545, endMin: 560 }] },
+  });
+  assert.deepEqual(await request("POST", "/slots/generate", 201, { body: saturday }), { created: 0 });
+
+  // Shift Saturday's hours. The first two candidates overlap booked and open slots.
+  await request("PUT", "/availability", 200, {
+    body: { timezone, slotMinutes: 30, rules: [{ weekday: 6, startMin: 555, endMin: 645 }] },
+  });
+  assert.deepEqual(await request("POST", "/slots/generate", 201, { body: saturday }), { created: 1 });
+
+  // A slot touching its neighbors at the start and end is still bookable.
+  await request("PUT", "/availability", 200, {
+    body: { timezone, slotMinutes: 15, rules: [{ weekday: 6, startMin: 600, endMin: 615 }] },
+  });
+  assert.deepEqual(await request("POST", "/slots/generate", 201, { body: saturday }), { created: 1 });
+  assert.deepEqual((await list()).filter(({ startsAt }) => startsAt.startsWith(range.from)).map(({ startsAt }) => startsAt), [
+    `${range.from}T14:30:00.000Z`, `${range.from}T15:00:00.000Z`, `${range.from}T15:15:00.000Z`,
+  ]);
+
+  const elapsed = await db.slot.create({ data: {
+    tenantId: tenant.id,
+    startsAt: new Date(Date.now() - 60_000),
+    endsAt: new Date(Date.now() + 29 * 60_000),
+  } });
+  assert.ok(!(await list()).some(({ id }) => id === elapsed.id));
+  assert.deepEqual(await request("POST", "/bookings", 409, {
+    ...booking, body: { ...booking.body, slotId: elapsed.id },
+  }), { error: "Slot has already started" });
+  assert.equal(await db.booking.count({ where: { slotId: elapsed.id } }), 0);
+
   await request("PUT", "/availability", 200, {
     body: { timezone, slotMinutes: 15, rules: [{ weekday: 0, startMin: 90, endMin: 210 }] },
   });
