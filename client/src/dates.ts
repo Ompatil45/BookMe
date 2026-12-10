@@ -22,8 +22,8 @@ export function formatDate(date: string) {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-export function timeRange(startsAt: string, endsAt: string) {
-  const formatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+export function timeRange(startsAt: string, endsAt: string, timeZone?: string) {
+  const formatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone });
   const start = new Date(startsAt);
   const end = new Date(endsAt);
   return formatter.formatRange?.(start, end) ?? `${formatter.format(start)} – ${formatter.format(end)}`;
@@ -32,4 +32,8 @@ export function timeRange(startsAt: string, endsAt: string) {
 export function localZoneLabel(value = new Date()) {
   const formatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", timeZoneName: "long" });
   return formatter.formatToParts(value).find((part) => part.type === "timeZoneName")?.value ?? "your local timezone";
+}
+
+export function appointmentMinutes(startsAt: string, endsAt: string) {
+  return Math.round((new Date(endsAt).getTime() - new Date(startsAt).getTime()) / 60_000);
 }
