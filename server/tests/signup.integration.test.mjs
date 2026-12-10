@@ -61,10 +61,15 @@ test("concurrent signups create exactly one owner and one session", {
   ]);
   assert.equal(ready, true, "Test API must start");
 
+  const authUrl = `http://127.0.0.1:${env.PORT}/api/auth`;
   for (const sameEmail of [false, true]) {
     await t.test(sameEmail ? "same email" : "different emails", async () => {
       // These rows belong exclusively to this run's randomly named schema.
       await db.user.deleteMany();
+      const before = await fetch(`${authUrl}/setup`);
+      assert.equal(before.status, 200);
+      assert.equal(before.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await before.json(), { signupAvailable: true });
       const password = randomBytes(18).toString("hex");
       const responses = await Promise.all([0, 1].map(index => fetch(
         `http://127.0.0.1:${env.PORT}/api/auth/signup`, {
@@ -83,6 +88,27 @@ test("concurrent signups create exactly one owner and one session", {
       assert.deepEqual(await loser.json(), { error: "User already exists" });
       assert.equal(await db.user.count(), 1);
       assert.equal(await db.refreshToken.count(), 1);
+      const after = await fetch(`${authUrl}/setup`);
+      assert.deepEqual(await after.json(), { signupAvailable: false });
+
+      if (!sameEmail) {
+        const { user: owner } = await winner.json();
+        const rejectedEmail = owner.email === "owner0@example.com" ? "owner1@example.com" : "owner0@example.com";
+        const login = (email, attemptedPassword) => fetch(`${authUrl}/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password: attemptedPassword }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        for (const result of await Promise.all([login(rejectedEmail, password), login(owner.email, "incorrect-password")])) {
+          assert.equal(result.status, 401);
+          assert.deepEqual(await result.json(), { error: "Invalid email or password" });
+          assert.equal(result.headers.get("set-cookie"), null);
+        }
+        const accepted = await login(owner.email, password);
+        assert.equal(accepted.status, 200);
+        assert.ok(accepted.headers.get("set-cookie")?.includes("refreshToken="));
+      }
     });
   }
 });

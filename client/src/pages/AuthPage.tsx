@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { connectionMessage, statusOf } from "../api";
+import { api, connectionMessage, statusOf } from "../api";
 import { useOwnerSession } from "../auth/OwnerSession";
 import { Brand, SiteHeader } from "../components/SiteHeader";
 import { ProductPreview } from "../components/ProductPreview";
@@ -8,12 +8,35 @@ import { Icon } from "../components/Icon";
 
 export function AuthPage({ mode }: { mode: "signup" | "login" }) {
   const { state, authenticate } = useOwnerSession();
+  const signup = mode === "signup";
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ownerExists, setOwnerExists] = useState(false);
+  const [checkingSetup, setCheckingSetup] = useState(signup);
   const [fields, setFields] = useState({ name: "", email: "", password: "" });
   const [invalid, setInvalid] = useState<Partial<Record<keyof typeof fields, string>>>({});
-  const signup = mode === "signup";
+
+  useEffect(() => {
+    if (!signup || state === "signed-in") return;
+    const controller = new AbortController();
+    const showForm = window.setTimeout(() => setCheckingSetup(false), 3_000);
+    api.get<{ signupAvailable: boolean }>("/auth/setup", { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted && data.signupAvailable === false) setOwnerExists(true);
+      })
+      .catch(() => {
+        // Signup still checks the database if the setup request is unavailable.
+      })
+      .finally(() => {
+        window.clearTimeout(showForm);
+        if (!controller.signal.aborted) setCheckingSetup(false);
+      });
+    return () => {
+      window.clearTimeout(showForm);
+      controller.abort();
+    };
+  }, [signup, state]);
 
   function edit(field: keyof typeof fields, value: string) {
     setFields((current) => ({ ...current, [field]: value }));
@@ -23,7 +46,7 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || ownerExists) return;
     const submitted = new FormData(event.currentTarget);
     const name = String(submitted.get("name") ?? "").trim();
     const email = String(submitted.get("email") ?? "").trim();
@@ -46,7 +69,10 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
     } catch (failure) {
       const status = statusOf(failure);
       if (status === 401) setError("Invalid email or password.");
-      else if (status === 409 && signup) setError("An owner account already exists.");
+      else if (status === 409 && signup) {
+        setOwnerExists(true);
+        setFields({ name: "", email: "", password: "" });
+      }
       else if (status === 400) setError("Check your details and try again.");
       else setError(connectionMessage(failure) ?? (signup ? "Could not create your account. Try again." : "Could not sign in. Try again."));
     } finally {
@@ -61,8 +87,21 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
       <SiteHeader><Brand /><Link to="/book">Go to booking</Link></SiteHeader>
       <main className="container page-space auth-layout" id="main-content">
         <section className="card auth-card">
-          <h1>{signup ? "Create owner account" : "Owner sign in"}</h1>
-          <p className="muted">{signup ? "Set up your account to manage availability." : "Sign in to manage your availability."}</p>
+          <h1>{ownerExists ? "Owner setup complete" : signup ? "Create owner account" : "Owner sign in"}</h1>
+          {checkingSetup ? (
+            <div className="notice" role="status">
+              Checking owner setup… <Link to="/login">Already the owner? Sign in</Link>
+            </div>
+          ) : ownerExists ? (
+            <>
+              <div className="notice warning" role="status">
+                This workspace already has its one owner account. Use the email and password chosen during the original setup.
+              </div>
+              <div className="auth-switch"><Link to="/login" className="button">Go to owner sign in</Link></div>
+            </>
+          ) : (
+            <>
+              <p className="muted">{signup ? "Create the first and only owner account for this workspace." : "Use the email and password chosen when your owner account was created."}</p>
               <form onSubmit={submit} noValidate>
                 <fieldset disabled={busy} className="form-stack">
                   {signup && <div><label htmlFor="owner-name">Name</label><input id="owner-name" name="name" autoComplete="name" required value={fields.name} onChange={(event) => edit("name", event.target.value)} aria-invalid={Boolean(invalid.name)} aria-describedby={invalid.name ? "owner-name-error" : undefined} />
@@ -87,15 +126,17 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
                     </div>}
                     {invalid.password && <p id="owner-password-error" className="field-error" role="alert">{invalid.password}</p>}
                   </div>
-                  {error && <div className="notice error" role="alert">{error}{error === "An owner account already exists." && <> <Link to="/login">Sign in instead</Link></>}</div>}
+                  {error && <div className="notice error" role="alert">{error}</div>}
                   <button className="button" type="submit">
                     {busy ? (signup ? "Creating account…" : "Signing in…") : (signup ? "Create account" : "Sign in")}
                   </button>
                 </fieldset>
               </form>
-              <p className="auth-switch">{signup ? "Already have an account?" : "Setting up BookMe?"}{" "}
-                <Link to={signup ? "/login" : "/signup"}>{signup ? "Sign in" : "Create owner account"}</Link>
+              <p className="auth-switch">{signup ? "Already the owner?" : "First-time setup?"}{" "}
+                <Link to={signup ? "/login" : "/signup"}>{signup ? "Sign in" : "Check owner setup"}</Link>
               </p>
+            </>
+          )}
         </section>
         <aside className="auth-panel" aria-label="About the owner workspace">
           <div>

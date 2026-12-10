@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Availability, type Slot } from "../api";
 import { appointmentMinutes, dateKey, formatDate, shiftDate, timeRange } from "../dates";
 import { Icon, type IconName } from "./Icon";
@@ -13,7 +13,7 @@ function Metric({ icon, label, value, detail }: { icon: IconName; label: string;
   return <article className="card metric-card"><span className="icon-tile"><Icon name={icon} /></span><h3>{label}</h3><strong>{value}</strong><p>{detail}</p></article>;
 }
 
-export default function AvailabilityOverview({ availability, revision }: { availability: Availability; revision: number }) {
+export default function AvailabilityOverview({ availability, revision, children }: { availability: Availability; revision: number; children: ReactNode }) {
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -125,6 +125,7 @@ export default function AvailabilityOverview({ availability, revision }: { avail
             {scheduledToday.length > 4 && <button className="text-button" type="button" onClick={() => { setSearch(""); setPeriod("today"); setPage(0); document.getElementById("schedule-search")?.focus(); }}>View all {scheduledToday.length} times</button>}
           </article>
         </div>
+        {children}
       </section>
       {overview}
     </>

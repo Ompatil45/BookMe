@@ -246,7 +246,7 @@ function DashboardForms({ initial, sessionReady, onSaved, onGenerated }: {
 export function DashboardPage() {
   const { state, retry, getOwner, getAvailability, signOut } = useOwnerSession();
   const [data, setData] = useState<{ owner: Owner; availability: Availability } | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
@@ -260,13 +260,13 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (state !== "signed-in" || data) return;
-    let active = true;
-    Promise.all([getOwner(), getAvailability()]).then(([owner, availability]) => {
-      if (active) setData({ owner, availability });
-    }).catch(() => {
-      if (active) setLoadError(true);
+    const controller = new AbortController();
+    Promise.all([getOwner(controller.signal), getAvailability(controller.signal)]).then(([owner, availability]) => {
+      if (!controller.signal.aborted) setData({ owner, availability });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setLoadError(connectionMessage(error) ?? "Could not load availability.");
     });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [state, data, attempt, getOwner, getAvailability]);
 
   async function logout() {
@@ -347,7 +347,7 @@ export function DashboardPage() {
             {data && <button className="button" type="button" onClick={() => goTo("weekly-hours")}>Edit weekly hours <Icon name="arrow" /></button>}
           </div>
           {logoutError && <div className="notice error" role="alert">Could not sign out. Try again.</div>}
-          {state === "unavailable" && <div className="notice error" role="alert">Could not restore your session. <button className="text-button" type="button" onClick={() => void retry()}>Try again</button></div>}
+          {state === "unavailable" && <div className="notice error" role="alert">Could not restore your session. <button className="text-button" type="button" onClick={() => void retry()}>Try again</button> or <Link to="/login">sign in again</Link>.</div>}
           {data ? <div className="workspace-content">
             <section id="weekly-hours" className="workspace-section" tabIndex={-1} aria-labelledby="hours-title">
               <div className="workspace-section-heading"><div><h2 id="hours-title">Availability settings</h2><p className="muted">Set your working hours, then publish a date range.</p></div></div>
@@ -361,15 +361,16 @@ export function DashboardPage() {
                   recordActivity(count ? `${count} ${count === 1 ? "time" : "times"} published.` : "Publishing complete. No new times added.");
                 }} />
             </section>
-            <AvailabilityOverview availability={data.availability} revision={slotRevision} />
-            <section className="card workspace-share">
-              <div><h2>Share your booking page</h2><p className="muted">Send this link to guests so they can choose an open time.</p></div>
-              <div className="booking-actions"><button type="button" className="button outline" onClick={() => void shareBookingPage()}><Icon name="link" /> Copy booking link</button><Link to="/book">Open booking page</Link></div>
-              {shareStatus && <p className="hint" role="status">{shareStatus}</p>}
-              {shareStatus.startsWith("Copy the") && <input aria-label="Public booking link" value={bookingLink} readOnly onFocus={(event) => event.target.select()} />}
-            </section>
+            <AvailabilityOverview availability={data.availability} revision={slotRevision}>
+              <section className="card workspace-share">
+                <div><h2>Share your booking page</h2><p className="muted">Send this link to guests so they can choose an open time.</p></div>
+                <div className="booking-actions"><button type="button" className="button outline" onClick={() => void shareBookingPage()}><Icon name="link" /> Copy booking link</button><Link to="/book">Open booking page</Link></div>
+                {shareStatus && <p className="hint" role="status">{shareStatus}</p>}
+                {shareStatus.startsWith("Copy the") && <input aria-label="Public booking link" value={bookingLink} readOnly onFocus={(event) => event.target.select()} />}
+              </section>
+            </AvailabilityOverview>
           </div> : state === "unavailable" ? null
-            : loadError ? <div className="notice error" role="alert">Could not load availability. <button className="text-button" type="button" onClick={() => { setLoadError(false); setAttempt((value) => value + 1); }}>Try again</button></div>
+            : loadError ? <div className="notice error" role="alert">{loadError} <button className="text-button" type="button" onClick={() => { setLoadError(""); setAttempt((value) => value + 1); }}>Try again</button></div>
             : <div className="card overview-panel skeleton" role="status"><p>{state === "loading" ? "Restoring your session…" : "Loading availability…"}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}
         </main>
       </div>

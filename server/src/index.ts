@@ -135,6 +135,11 @@ app.post("/api/bookings", async (req, res) => {
   }
 });
 
+app.get("/api/auth/setup", async (_req, res) => {
+  const owner = await prisma.user.findFirst({ select: { id: true } });
+  res.set("Cache-Control", "no-store").json({ signupAvailable: owner === null });
+});
+
 app.post("/api/auth/signup", async (req, res) => {
   const parsed = signupSchema.safeParse(req.body);
   if (!parsed.success) {

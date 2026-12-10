@@ -259,7 +259,7 @@ input[aria-invalid="true"] { border-color: #ac351f; }
 .workspace .dashboard { padding-block-start: clamp(1rem, 2.5vw, 2rem); }
 .workspace .dashboard h1 { font-size: clamp(1.85rem, 3.6vw, 2.75rem); }
 .workspace-section { min-width: 0; }
-.workspace-section:last-of-type { scroll-margin-block-end: 1rem; }
+.workspace-content #overview { min-block-size: calc(100dvh - 6rem); }
 .workspace-section-heading { margin-bottom: .75rem; }
 .workspace-section-heading p { margin-top: .25rem; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
@@ -301,7 +301,7 @@ input[aria-invalid="true"] { border-color: #ac351f; }
 .today-panel { align-self: start; }
 .today-panel li { display: flex; align-items: center; gap: .5rem; padding: .5rem; background: var(--wash); border-radius: var(--control-radius); font-size: .875rem; }
 .today-panel .icon { color: var(--accent); }
-.workspace-share { display: grid; gap: .75rem; padding: clamp(1rem, 3vw, 1.5rem); }
+.workspace-share { display: grid; gap: .75rem; padding: clamp(1rem, 3vw, 1.5rem); margin-top: .75rem; }
 .workspace-share .booking-actions { margin: 0; }
 .workspace .dashboard-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 @media (max-width: 78rem) {

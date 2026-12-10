@@ -59,12 +59,11 @@ const availabilitySelect = {
 
 type TenantAvailability = Prisma.TenantGetPayload<{ select: typeof availabilitySelect }>;
 
-async function readTenantAvailability(tx: Prisma.TransactionClient, userId: string) {
-  const user = await tx.user.findUnique({
+function readOwnerAvailability(db: Pick<PrismaClient, "user">, userId: string) {
+  return db.user.findUnique({
     where: { id: userId },
     select: { tenant: { select: availabilitySelect } },
   });
-  return user?.tenant ?? null;
 }
 
 async function serializable<T>(
@@ -128,7 +127,11 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
   const router = Router();
 
   router.get("/availability", requireAuth, async (req: AuthenticatedRequest, res) => {
-    const tenant = await readTenantAvailability(prisma, req.authUser!.id);
+    const [user] = await prisma.$transaction(
+      [readOwnerAvailability(prisma, req.authUser!.id)],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const tenant = user?.tenant;
     if (!tenant) {
       res.status(401).json({ error: "Unauthorized" });
       return;
@@ -177,7 +180,7 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
     }
 
     const created = await serializable(prisma, async (tx) => {
-      const tenant = await readTenantAvailability(tx, req.authUser!.id);
+      const tenant = (await readOwnerAvailability(tx, req.authUser!.id))?.tenant;
       if (!tenant) return null;
 
       const slots = slotCandidates(tenant, parsed.data, Date.now());

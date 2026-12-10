@@ -56,11 +56,12 @@ function useSessionState(restoreOnLoad: boolean) {
     method: "GET" | "PUT" | "POST",
     url: "/me" | "/availability" | "/slots/generate",
     data?: Availability | DateRange,
+    signal?: AbortSignal,
   ) => {
     const firstToken = token.current;
     const send = async (accessToken: string) => {
       const response = await api.request<T>({
-        method, url, data, headers: { Authorization: `Bearer ${accessToken}` },
+        method, url, data, signal, headers: { Authorization: `Bearer ${accessToken}` },
       });
       return response.data;
     };
@@ -88,8 +89,8 @@ function useSessionState(restoreOnLoad: boolean) {
     authenticate,
     signOut,
     retry: async () => { setState("loading"); await refresh(); },
-    getOwner: () => request<Owner>("GET", "/me"),
-    getAvailability: () => request<Availability>("GET", "/availability"),
+    getOwner: (signal?: AbortSignal) => request<Owner>("GET", "/me", undefined, signal),
+    getAvailability: (signal?: AbortSignal) => request<Availability>("GET", "/availability", undefined, signal),
     saveAvailability: (data: Availability) => request<Availability>("PUT", "/availability", data),
     generateSlots: (range: DateRange) => request<{ created: number }>("POST", "/slots/generate", range),
   }), [state, authenticate, signOut, refresh, request]);
