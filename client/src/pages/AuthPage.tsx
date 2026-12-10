@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { statusOf } from "../api";
+import { connectionMessage, statusOf } from "../api";
 import { useOwnerSession } from "../auth/OwnerSession";
 import { Brand, SiteHeader } from "../components/SiteHeader";
 import { ProductPreview } from "../components/ProductPreview";
 import { Icon } from "../components/Icon";
 
 export function AuthPage({ mode }: { mode: "signup" | "login" }) {
-  const { state, authenticate, retry } = useOwnerSession();
+  const { state, authenticate } = useOwnerSession();
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -48,7 +48,7 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
       if (status === 401) setError("Invalid email or password.");
       else if (status === 409 && signup) setError("An owner account already exists.");
       else if (status === 400) setError("Check your details and try again.");
-      else setError(signup ? "Could not create your account. Try again." : "Could not sign in. Try again.");
+      else setError(connectionMessage(failure) ?? (signup ? "Could not create your account. Try again." : "Could not sign in. Try again."));
     } finally {
       setBusy(false);
     }
@@ -63,11 +63,6 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
         <section className="card auth-card">
           <h1>{signup ? "Create owner account" : "Owner sign in"}</h1>
           <p className="muted">{signup ? "Set up your account to manage availability." : "Sign in to manage your availability."}</p>
-          {state === "loading" ? <p role="status">Restoring your session…</p> : (
-            <>
-              {state === "unavailable" && (
-                <div className="notice warning" role="alert">Could not restore your session. <button className="text-button" type="button" onClick={() => void retry()}>Try again</button></div>
-              )}
               <form onSubmit={submit} noValidate>
                 <fieldset disabled={busy} className="form-stack">
                   {signup && <div><label htmlFor="owner-name">Name</label><input id="owner-name" name="name" autoComplete="name" required value={fields.name} onChange={(event) => edit("name", event.target.value)} aria-invalid={Boolean(invalid.name)} aria-describedby={invalid.name ? "owner-name-error" : undefined} />
@@ -101,8 +96,6 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
               <p className="auth-switch">{signup ? "Already have an account?" : "Setting up BookMe?"}{" "}
                 <Link to={signup ? "/login" : "/signup"}>{signup ? "Sign in" : "Create owner account"}</Link>
               </p>
-            </>
-          )}
         </section>
         <aside className="auth-panel" aria-label="About the owner workspace">
           <div>

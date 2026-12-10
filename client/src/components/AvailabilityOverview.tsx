@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, type Availability, type Slot } from "../api";
 import { appointmentMinutes, dateKey, formatDate, shiftDate, timeRange } from "../dates";
 import { Icon, type IconName } from "./Icon";
 
 const pageSize = 8;
+const loadCharts = () => import("./ScheduleCharts");
+const OpenTimesChart = lazy(() => loadCharts().then((module) => ({ default: module.OpenTimesChart })));
+const WeekChart = lazy(() => loadCharts().then((module) => ({ default: module.WeekChart })));
 const shortDate = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" });
 
 function Metric({ icon, label, value, detail }: { icon: IconName; label: string; value: string | number; detail: string }) {
@@ -55,10 +57,6 @@ export default function AvailabilityOverview({ availability, revision }: { avail
   const closedDays = 7 - openDays;
   const weeklyMinutes = rules.reduce((total, rule) => total + rule.endMin - rule.startMin, 0);
   const weeklyHours = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(weeklyMinutes / 60);
-  const distribution = [
-    { name: "Open", value: openDays, fill: "var(--accent)" },
-    { name: "Closed", value: closedDays, fill: "#b7ccbd" },
-  ].filter(({ value }) => value > 0);
   const limit = period === "today" ? today : shiftDate(today, 6);
   const term = search.trim().toLowerCase();
   const matches = open.filter(({ day, label, time }) => (period === "all" || (day >= today && day <= limit)) &&
@@ -68,8 +66,7 @@ export default function AvailabilityOverview({ availability, revision }: { avail
   const currentPage = Math.min(page, pages - 1);
   const visible = matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
-  return (
-    <>
+  const overview = (
       <section className="workspace-section" id="overview" tabIndex={-1} aria-labelledby="overview-title">
         <div className="workspace-section-heading"><div><h2 id="overview-title">Schedule overview</h2><p className="muted">Saved weekly hours and the times guests can book.</p></div></div>
         <div className="metric-grid">
@@ -84,32 +81,21 @@ export default function AvailabilityOverview({ availability, revision }: { avail
             {failed ? <p className="hint">Availability could not be loaded.</p> : slots === null ? <p className="hint" role="status">Loading published times…</p> : <>
               <p className="hint">{totalInRange} open {totalInRange === 1 ? "time" : "times"} over the next {range} days</p>
               {totalInRange === 0 ? <div className="empty-state chart-empty"><Icon name="calendar" /><p>Publish times to see how they’re spread across the week.</p></div> :
-                <div className="chart-area" aria-label="Bar chart of open times by day" role="img">
-                  <ResponsiveContainer width="100%" height={210} minWidth={0}>
-                    <BarChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -18 }} accessibilityLayer={false}>
-                      <CartesianGrid vertical={false} stroke="var(--line)" />
-                      <XAxis dataKey="label" tick={{ fill: "var(--muted)", fontSize: 11 }} axisLine={false} tickLine={false} minTickGap={16} />
-                      <YAxis allowDecimals={false} tick={{ fill: "var(--muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
-                      <Tooltip cursor={{ fill: "var(--wash)" }} />
-                      <Bar dataKey="times" name="Open times" fill="var(--accent)" radius={[4, 4, 0, 0]} maxBarSize={34} isAnimationActive={false} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>}
+                <Suspense fallback={<div className="chart-loading" role="status">Loading chart…</div>}><OpenTimesChart days={daily} /></Suspense>}
               {totalInRange > 0 && <details className="chart-values"><summary>View daily counts</summary><ul>{daily.map(({ day, label, times }) => <li key={day}>{label}<strong>{times}</strong></li>)}</ul></details>}
             </>}
           </article>
           <article className="card overview-panel distribution-panel">
             <h3>Week at a glance</h3>
-            <div className="donut-area" aria-hidden="true">
-              <ResponsiveContainer width="100%" height={145} minWidth={0}>
-                <PieChart accessibilityLayer={false}><Pie data={distribution} dataKey="value" innerRadius={46} outerRadius={62} stroke="none" isAnimationActive={false} /></PieChart>
-              </ResponsiveContainer>
-              <strong>{openDays}/7</strong>
-            </div>
+            <Suspense fallback={<div className="donut-loading" aria-hidden="true" />}><WeekChart openDays={openDays} /></Suspense>
             <dl className="donut-legend"><div><dt><span />Open days</dt><dd>{openDays}</dd></div><div><dt><span />Closed days</dt><dd>{closedDays}</dd></div></dl>
           </article>
         </div>
       </section>
+  );
+
+  return (
+    <>
       <section className="workspace-section" id="published-times" tabIndex={-1} aria-labelledby="published-title">
         <div className="workspace-section-heading"><div><h2 id="published-title">Published times</h2><p className="muted">Open appointments shown in {timezone.replaceAll("_", " ")}.</p></div></div>
         <div className="published-layout">
@@ -140,6 +126,7 @@ export default function AvailabilityOverview({ availability, revision }: { avail
           </article>
         </div>
       </section>
+      {overview}
     </>
   );
 }

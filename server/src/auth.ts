@@ -3,6 +3,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import type { CookieOptions, NextFunction, Request, Response } from "express";
 import { Prisma, type PrismaClient } from "../prisma/generated/index.js";
+import { serializableOptions } from "./transaction.js";
 
 const ACCESS_SECONDS = 15 * 60;
 const REFRESH_MILLISECONDS = 7 * 24 * 60 * 60 * 1000;
@@ -84,6 +85,11 @@ export async function createSession(
   user: AuthUser,
   prisma: PrismaClient,
 ): Promise<{ accessToken: string }> {
+  const publish = await stageSession(user, prisma);
+  return publish(res);
+}
+
+export async function stageSession(user: AuthUser, prisma: Pick<PrismaClient, "refreshToken">) {
   const accessToken = signAccessToken(user);
   const refresh = newRefreshToken();
   await prisma.refreshToken.create({
@@ -93,8 +99,10 @@ export async function createSession(
       expiresAt: refresh.expiresAt,
     },
   });
-  setRefreshCookie(res, refresh.raw, refresh.expiresAt);
-  return { accessToken };
+  return (res: Response) => {
+    setRefreshCookie(res, refresh.raw, refresh.expiresAt);
+    return { accessToken };
+  };
 }
 
 export async function rotateRefreshSession(
@@ -149,7 +157,7 @@ export async function rotateRefreshSession(
           });
           return { accessToken, refresh };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        serializableOptions,
       );
 
       if (!result) return null;

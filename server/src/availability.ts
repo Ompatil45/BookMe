@@ -3,6 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { Prisma, type PrismaClient, type Slot } from "../prisma/generated/index.js";
 import { requireAuth, type AuthenticatedRequest } from "./auth.js";
+import { serializableOptions } from "./transaction.js";
 
 const MINUTES_PER_DAY = 24 * 60;
 const MAX_GENERATION_DAYS = 14;
@@ -72,9 +73,7 @@ async function serializable<T>(
 ): Promise<T> {
   for (let retries = 0; ; retries++) {
     try {
-      return await prisma.$transaction(run, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      });
+      return await prisma.$transaction(run, serializableOptions);
     } catch (error) {
       if (
         !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -129,7 +128,7 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
   const router = Router();
 
   router.get("/availability", requireAuth, async (req: AuthenticatedRequest, res) => {
-    const tenant = await serializable(prisma, (tx) => readTenantAvailability(tx, req.authUser!.id));
+    const tenant = await readTenantAvailability(prisma, req.authUser!.id);
     if (!tenant) {
       res.status(401).json({ error: "Unauthorized" });
       return;

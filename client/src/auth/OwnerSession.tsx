@@ -6,11 +6,13 @@ type Credentials = { email: string; password: string; name?: string };
 
 function withCookieLock<T>(request: () => Promise<T>) {
   // The rotating cookie is shared by owner tabs. Wait for each response before using it again.
-  return navigator.locks ? navigator.locks.request("bookme-owner-session", request) : request();
+  return navigator.locks
+    ? navigator.locks.request("bookme-owner-session", { signal: AbortSignal.timeout(25_000) }, request)
+    : request();
 }
 
-function useSessionState() {
-  const [state, setState] = useState<SessionState>("loading");
+function useSessionState(restoreOnLoad: boolean) {
+  const [state, setState] = useState<SessionState>(restoreOnLoad ? "loading" : "signed-out");
   const token = useRef<string | null>(null);
   const refreshing = useRef<Promise<string | null> | null>(null);
 
@@ -32,7 +34,9 @@ function useSessionState() {
     return refreshing.current;
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (restoreOnLoad && !token.current) void refresh();
+  }, [refresh, restoreOnLoad]);
 
   const authenticate = useCallback(async (mode: "login" | "signup", credentials: Credentials) => {
     const { data } = await withCookieLock(() =>
@@ -93,8 +97,8 @@ function useSessionState() {
 
 const SessionContext = createContext<ReturnType<typeof useSessionState> | null>(null);
 
-export function OwnerSession({ children }: { children: ReactNode }) {
-  const session = useSessionState();
+export function OwnerSession({ children, restoreOnLoad }: { children: ReactNode; restoreOnLoad: boolean }) {
+  const session = useSessionState(restoreOnLoad);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }
 

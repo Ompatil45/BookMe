@@ -1,16 +1,18 @@
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
-import express from "express";
+import express, { type ErrorRequestHandler } from "express";
 import cors from "cors";
 import { z } from "zod";
 import { Prisma, PrismaClient } from "../prisma/generated/index.js";
 import cookieParser from "cookie-parser";
 import { createAvailabilityRouter } from "./availability.js";
+import { serializableOptions } from "./transaction.js";
 import {
   hashPassword,
   comparePassword,
   createSession,
+  stageSession,
   clearRefreshCookie,
   rotateRefreshSession,
   revokeRefreshSession,
@@ -142,15 +144,15 @@ app.post("/api/auth/signup", async (req, res) => {
 
   const email = parsed.data.email.toLowerCase();
 
-  const existingUser = await prisma.user.findFirst();
+  const [existingUser, tenant] = await Promise.all([
+    prisma.user.findFirst({ select: { id: true } }),
+    prisma.tenant.findUnique({ where: { slug: "demo-studio" }, select: { id: true } }),
+  ]);
   if (existingUser) {
     res.status(409).json({ error: "User already exists" });
     return;
   }
 
-  const tenant = await prisma.tenant.findUnique({
-    where: { slug: "demo-studio" },
-  });
   if (!tenant) {
     res.status(500).json({ error: "Tenant not found" });
     return;
@@ -158,17 +160,20 @@ app.post("/api/auth/signup", async (req, res) => {
 
   // Hash before opening the transaction so bcrypt does not hold a DB connection.
   const passwordHash = await hashPassword(parsed.data.password);
-  let user;
+  let signup;
   try {
-    user = await prisma.$transaction(
+    signup = await prisma.$transaction(
       async (tx) => {
         // Recheck inside the transaction: the earlier check is only a fast path.
-        if (await tx.user.findFirst()) return null;
-        return tx.user.create({
+        if (await tx.user.findFirst({ select: { id: true } })) return null;
+        const user = await tx.user.create({
           data: { email, passwordHash, tenantId: tenant.id },
+          select: { id: true, email: true, tenantId: true },
         });
+        const publish = await stageSession(user, tx);
+        return { user, publish };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      serializableOptions,
     );
   } catch (error) {
     if (
@@ -181,12 +186,13 @@ app.post("/api/auth/signup", async (req, res) => {
     }
     throw error;
   }
-  if (!user) {
+  if (!signup) {
     res.status(409).json({ error: "User already exists" });
     return;
   }
 
-  const { accessToken } = await createSession(res, user, prisma);
+  const { user, publish } = signup;
+  const { accessToken } = publish(res);
   res
     .status(201)
     .json({ accessToken, user: { id: user.id, email: user.email } });
@@ -263,6 +269,20 @@ app.get("/api/health", async (_req, res) => {
     res.status(503).json({ ok: false, database: "disconnected" });
   }
 });
+
+const temporaryDatabaseErrors = new Set(["P1001", "P1002", "P1008", "P1017", "P2024", "P2028", "P2034"]);
+const apiError: ErrorRequestHandler = (error: unknown, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code
+    : error instanceof Prisma.PrismaClientInitializationError ? error.errorCode : undefined;
+  if (code && temporaryDatabaseErrors.has(code)) {
+    console.warn(`Database temporarily unavailable (${code}) for ${req.method} ${req.path}`);
+    res.status(503).json({ error: "The database is temporarily unavailable. Try again shortly." });
+    return;
+  }
+  next(error);
+};
+app.use("/api", apiError);
 
 app.listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`);

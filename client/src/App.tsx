@@ -8,7 +8,8 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 
 function OwnerLayout() {
-  return <OwnerSession><Outlet /></OwnerSession>;
+  const { pathname } = useLocation();
+  return <OwnerSession restoreOnLoad={/^\/dashboard\/?$/i.test(pathname)}><Outlet /></OwnerSession>;
 }
 
 export default function App() {

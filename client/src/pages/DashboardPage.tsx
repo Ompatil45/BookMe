@@ -1,19 +1,19 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { type Availability, type DateRange, type Owner, type SlotMinutes } from "../api";
+import { connectionMessage, statusOf, type Availability, type DateRange, type Owner, type SlotMinutes } from "../api";
 import { useOwnerSession } from "../auth/OwnerSession";
 import { Brand } from "../components/SiteHeader";
 import { Icon, type IconName } from "../components/Icon";
+import AvailabilityOverview from "../components/AvailabilityOverview";
 import { dateKey, shiftDate } from "../dates";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const durations: SlotMinutes[] = [15, 30, 45, 60];
 const zoneOptions = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])];
-const AvailabilityOverview = lazy(() => import("../components/AvailabilityOverview"));
 const workspaceLinks: { id: string; label: string; icon: IconName }[] = [
-  { id: "overview", label: "Overview", icon: "overview" },
   { id: "weekly-hours", label: "Availability", icon: "sliders" },
   { id: "published-times", label: "Published times", icon: "calendar" },
+  { id: "overview", label: "Overview", icon: "overview" },
 ];
 
 function dismissMenu(event: KeyboardEvent<HTMLDetailsElement>) {
@@ -119,15 +119,21 @@ function DashboardForms({ initial, sessionReady, onSaved, onGenerated }: {
       setGenerateError("");
       setShowErrors(false);
       onSaved(document);
-    } catch {
-      setSaveError("Could not save changes. Try again.");
+    } catch (error) {
+      setSaveError(connectionMessage(error) ?? "Could not save changes. Try again.");
     } finally {
       setBusy(null);
     }
   }
 
   function editRange(changes: Partial<DateRange>) {
-    setRange((current) => ({ ...current, ...changes }));
+    setRange((current) => {
+      const next = { ...current, ...changes };
+      if (changes.from && (next.to < changes.from || next.to > shiftDate(changes.from, 13))) {
+        next.to = shiftDate(changes.from, 6);
+      }
+      return next;
+    });
     setGenerateError("");
     setCreated(null);
   }
@@ -146,8 +152,10 @@ function DashboardForms({ initial, sessionReady, onSaved, onGenerated }: {
       const result = await generateSlots(range);
       setCreated(result.created);
       onGenerated(result.created);
-    } catch {
-      setGenerateError("Could not create bookable times. Try again.");
+    } catch (error) {
+      setGenerateError(connectionMessage(error) ?? (statusOf(error) === 400
+        ? "Choose a range of 1 to 14 days."
+        : "Could not create bookable times. Try again."));
     } finally {
       setBusy(null);
     }
@@ -216,7 +224,7 @@ function DashboardForms({ initial, sessionReady, onSaved, onGenerated }: {
           <fieldset className="form-stack" disabled={Boolean(busy) || !sessionReady}>
             <div className="date-grid">
               <label>From<input type="date" value={range.from} min={today} onChange={(event) => editRange({ from: event.target.value })} /></label>
-              <label>To<input type="date" value={range.to} min={range.from || today} onChange={(event) => editRange({ to: event.target.value })} /></label>
+              <label>To<input type="date" value={range.to} min={range.from || today} max={range.from ? shiftDate(range.from, 13) : undefined} onChange={(event) => editRange({ to: event.target.value })} /></label>
             </div>
             <div className="section-heading"><button className="button outline compact" type="button" onClick={() => editRange(nextWeek(saved.timezone))}>Next 7 days</button><span className="hint">Up to 14 days</span></div>
             {changed && <p className="hint">Save your changes to continue.</p>}
@@ -227,7 +235,7 @@ function DashboardForms({ initial, sessionReady, onSaved, onGenerated }: {
         </form>
         {created !== null && !changed && <div className="notice success generation-result" role="status">
           <strong>{created === 0 ? "No new times created" : `${created} new ${created === 1 ? "time" : "times"} created`}</strong>
-          <p>{created === 0 ? "Try a different date range to create more times." : "Guests can now book these times."}</p>
+          <p>{created === 0 ? "These dates may already have times, or the saved hours may contain no future openings. Try another range." : "Guests can now book these times."}</p>
           <Link to="/book">View booking page →</Link>
         </div>}
       </section>
@@ -244,7 +252,7 @@ export function DashboardPage() {
   const [logoutError, setLogoutError] = useState(false);
   const [compact, setCompact] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
-  const [active, setActive] = useState("overview");
+  const [active, setActive] = useState("weekly-hours");
   const [slotRevision, setSlotRevision] = useState(0);
   const [activity, setActivity] = useState<string[]>([]);
   const [shareStatus, setShareStatus] = useState("");
@@ -274,9 +282,11 @@ export function DashboardPage() {
   }
 
   function goTo(section: string) {
-    setActive(section === "schedule-search" ? "published-times" : section);
+    const destination = section === "schedule-search" ? "published-times" : section;
+    setActive(destination);
     setMobileNav(false);
-    document.getElementById(section)?.focus();
+    document.getElementById(section)?.focus({ preventScroll: true });
+    document.getElementById(destination)?.scrollIntoView({ block: "start" });
   }
 
   function recordActivity(message: string) {
@@ -339,9 +349,6 @@ export function DashboardPage() {
           {logoutError && <div className="notice error" role="alert">Could not sign out. Try again.</div>}
           {state === "unavailable" && <div className="notice error" role="alert">Could not restore your session. <button className="text-button" type="button" onClick={() => void retry()}>Try again</button></div>}
           {data ? <div className="workspace-content">
-            <Suspense fallback={<div className="card overview-panel skeleton" role="status"><span className="visually-hidden">Loading schedule overview…</span><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}>
-              <AvailabilityOverview availability={data.availability} revision={slotRevision} />
-            </Suspense>
             <section id="weekly-hours" className="workspace-section" tabIndex={-1} aria-labelledby="hours-title">
               <div className="workspace-section-heading"><div><h2 id="hours-title">Availability settings</h2><p className="muted">Set your working hours, then publish a date range.</p></div></div>
               <DashboardForms initial={data.availability} sessionReady={state === "signed-in" && !loggingOut}
@@ -354,6 +361,7 @@ export function DashboardPage() {
                   recordActivity(count ? `${count} ${count === 1 ? "time" : "times"} published.` : "Publishing complete. No new times added.");
                 }} />
             </section>
+            <AvailabilityOverview availability={data.availability} revision={slotRevision} />
             <section className="card workspace-share">
               <div><h2>Share your booking page</h2><p className="muted">Send this link to guests so they can choose an open time.</p></div>
               <div className="booking-actions"><button type="button" className="button outline" onClick={() => void shareBookingPage()}><Icon name="link" /> Copy booking link</button><Link to="/book">Open booking page</Link></div>
