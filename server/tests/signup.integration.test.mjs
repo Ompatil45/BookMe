@@ -16,6 +16,9 @@ test("concurrent signups create exactly one owner and one session", {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const connection = new URL(process.env.BOOKME_TEST_DATABASE_URL);
   connection.searchParams.set("schema", `signup_test_${randomBytes(8).toString("hex")}`);
+  if (!connection.searchParams.has("connect_timeout")) {
+    connection.searchParams.set("connect_timeout", "30");
+  }
   const env = {
     ...process.env,
     DATABASE_URL: connection.href,

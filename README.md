@@ -220,6 +220,12 @@ This repository includes [`.codex/config.toml`](./.codex/config.toml), which is 
 
 ## Development status
 
+### Phase 5 browser and restart verification
+
+Run `npm run test:e2e` from the repository root with `BOOKME_TEST_DATABASE_URL` set to a disposable Neon branch connection string. Microsoft Edge must be installed. The test uses headless Edge, a temporary Vite server, and a real API process; it creates a randomly named Postgres schema and leaves it on the disposable branch for inspection. No existing schema rows are changed. Without the database variable, the test is skipped.
+
+Verified on 2026-12-11: browser signup, persisted working hours, generation and repeat generation, dashboard session restoration, two guest tabs booking the same slot (201 then 409), booked-slot preservation and public-list exclusion, API restart with unchanged stored data and a working pre-restart JWT and refresh cookie, logout followed by dashboard reload, wrong-password rejection, and second-signup rejection. The current public booking UI is `/book`; `/` is the landing page.
+
 BookMe v2 is complete. It supports the full one-owner workflow: authentication, persisted working hours, timezone-safe slot generation, a protected dashboard, and the unchanged public guest booking flow.
 
 The next planned milestone is v3: multiple businesses, public tenant slugs, and tenant-scoped queries. Roles, invitations, payments, email, live updates, services, and calendar integrations remain out of scope for v2.

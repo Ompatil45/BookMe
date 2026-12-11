@@ -16,3 +16,4 @@ server/prisma/seed.d.ts
 server/prisma/seed.d.ts.map
 /api.md
 /systemdesign.md
+/debug.md

@@ -6,6 +6,7 @@
     "server"
   ],
   "scripts": {
+    "test:e2e": "npm run build -w server && node --test server/tests/phase5.e2e.test.mjs",
     "codex": "codex -C .",
     "codex:astra": "codex -C . --model gpt-6-astra",
     "review": "codex review --uncommitted \"Review BookMe changes against the active project plan and AGENTS.md rules.\"",
@@ -22,5 +23,8 @@
   "dependencies": {
     "@neon/config": "^1.8.2",
     "@neon/env": "^1.4.7"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
   }
 }

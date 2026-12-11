@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { createServer as netServer } from 'node:net';
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { PrismaClient } from '../prisma/generated/index.js';
+
+test('Phase 5: browser booking, session restoration and API restart', { timeout: 300000, skip: !process.env.BOOKME_TEST_DATABASE_URL }, async t => {
+  const url = new URL(process.env.BOOKME_TEST_DATABASE_URL);
+  url.searchParams.set('schema', `e2e_${randomBytes(8).toString('hex')}`);
+  url.searchParams.set('connect_timeout', '30');
+  const env = { ...process.env, DATABASE_URL: url.href, JWT_ACCESS_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex'), NODE_ENV: 'test' };
+  const migration = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--schema', 'server/prisma/schema.prisma'], { env, encoding: 'utf8', timeout: 60000 });
+  assert.equal(migration.status, 0, migration.stderr);
+  const db = new PrismaClient({ datasourceUrl: url.href });
+  t.after(() => db.$disconnect());
+  await db.tenant.create({ data: { name: 'Phase 5', slug: 'demo-studio' } });
+  const reservation = netServer().listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  env.PORT = String(reservation.address().port);
+  await new Promise(resolve => reservation.close(resolve));
+  let child, exited;
+  async function start() {
+    child = spawn(process.execPath, ['--input-type=module', '--eval', `import dotenv from 'dotenv'; dotenv.config=()=>({}); await import('./server/dist/index.js');`], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    exited = once(child, 'exit');
+    child.stderr.resume();
+    await Promise.race([new Promise(resolve => child.stdout.on('data', c => { if(c.toString().includes('Server listening')) resolve(); })), exited.then(() => { throw Error('API exited'); }), new Promise((_, reject) => setTimeout(() => reject(Error('API startup timeout')), 10000).unref())]);
+  }
+  async function stop() { child.kill(); await exited; }
+  t.after(async () => { if(child?.exitCode === null) await stop(); });
+  await start();
+  const vite = await createServer({ root: 'client', server: { host: '127.0.0.1', port: 0, proxy: { '/api': `http://127.0.0.1:${env.PORT}` } } });
+  await vite.listen();
+  t.after(() => vite.close());
+  const base = `http://127.0.0.1:${vite.httpServer.address().port}`;
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(45000);
+  const email = 'phase5@example.com', password = randomBytes(20).toString('hex');
+  let accessToken;
+  page.on('response', async r => { if(r.url().endsWith('/auth/signup') && r.status()===201) accessToken=(await r.json()).accessToken; });
+  await page.goto(`${base}/signup`);
+  await page.getByLabel('Name', { exact: true }).fill('Owner');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.locator('#owner-password').fill(password);
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL('**/dashboard');
+  await page.getByLabel('Business timezone').fill('Asia/Kolkata');
+  for(const day of ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']) {
+    await page.getByRole('switch', { name: `${day} open`, exact:true }).check();
+    await page.getByLabel(`${day} start time`).fill('09:00');
+    await page.getByLabel(`${day} end time`).fill('10:00');
+  }
+  await page.getByRole('button', { name: 'Save changes', exact:true }).click();
+  await page.locator('#weekly-hours').getByText('Weekly hours saved.', { exact:true }).waitFor();
+  const generate = async () => {
+    const response=page.waitForResponse(r=>r.url().endsWith('/slots/generate'));
+    await page.getByRole('button', { name:'Create bookable times', exact:true }).click();
+    const r=await response; assert.equal(r.status(),201); return r.json();
+  };
+  assert.ok((await generate()).created>0);
+  assert.equal((await generate()).created,0);
+  await page.reload();
+  await page.getByLabel('Business timezone').waitFor();
+  assert.equal(await page.getByLabel('Business timezone').inputValue(),'Asia/Kolkata');
+  const guest = await browser.newContext();
+  const tabs = await Promise.all([guest.newPage(),guest.newPage()]);
+  for(const [i,tab] of tabs.entries()) {
+    await tab.goto(`${base}/book`);
+    await tab.locator('.slot-button').first().click();
+    await tab.locator('#guest-name').fill(`Guest ${i}`);
+    await tab.locator('#guest-email').fill(`guest${i}@example.com`);
+  }
+  for(const [i,tab] of tabs.entries()) {
+    const response=tab.waitForResponse(r=>r.url().endsWith('/bookings'));
+    await tab.getByRole('button',{name:'Confirm booking',exact:true}).click();
+    assert.equal((await response).status(), i===0?201:409);
+  }
+  const booking=await db.booking.findFirst();
+  const slot=await db.slot.findUnique({where:{id:booking.slotId}});
+  assert.equal((await generate()).created,0);
+  const snapshot = { users:await db.user.count(), rules:await db.availabilityRule.findMany(), slots:await db.slot.findMany() };
+  await stop(); await start();
+  const api=async(path,options={})=>fetch(`${base}/api${path}`,options);
+  assert.equal((await api('/health')).status,200);
+  assert.equal((await api('/me',{headers:{Authorization:`Bearer ${accessToken}`}})).status,200);
+  assert.deepEqual({users:await db.user.count(),rules:await db.availabilityRule.findMany(),slots:await db.slot.findMany()},snapshot);
+  assert.deepEqual(await db.slot.findUnique({where:{id:booking.slotId}}),slot);
+  assert.ok(!(await (await api('/slots')).json()).some(s=>s.id===slot.id));
+  await page.reload();
+  await page.getByLabel('Business timezone').waitFor();
+  await page.getByLabel('Owner account', {exact:true}).click();
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await page.waitForURL('**/login');
+  await page.goto(`${base}/dashboard`);
+  await page.waitForURL('**/login');
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.locator('#owner-password').fill('wrong-password');
+  const rejected=page.waitForResponse(r=>r.url().endsWith('/auth/login'));
+  await page.locator('button[type=submit]').click();
+  assert.equal((await rejected).status(),401);
+  assert.equal((await context.cookies()).filter(c=>c.name==='refreshToken').length,0);
+  assert.equal((await api('/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Second',email:'second@example.com',password})})).status,409);
+  console.log('Verified browser signup, save, generate, reload, two-tab 201/409, API restart, JWT and cookie persistence, logout, wrong password and second signup.');
+});
