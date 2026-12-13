@@ -106,5 +106,15 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
   assert.equal((await rejected).status(),401);
   assert.equal((await context.cookies()).filter(c=>c.name==='refreshToken').length,0);
   assert.equal((await api('/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Second',email:'second@example.com',password})})).status,409);
+  if (process.env.BOOKME_CAPTURE_V2_BASELINE === '1') {
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'demo-studio' }, select: { id: true, slug: true, timezone: true, slotMinutes: true } });
+    const owner = await db.user.findFirstOrThrow({ where: { tenantId: tenant.id }, select: { id: true, tenantId: true } });
+    const openSlot = await db.slot.findFirstOrThrow({ where: { tenantId: tenant.id, startsAt: { gt: new Date() }, booking: null }, orderBy: { startsAt: 'asc' } });
+    const rules = await db.availabilityRule.findMany({ where: { tenantId: tenant.id }, orderBy: { weekday: 'asc' } });
+    assert.ok(rules.length > 0);
+    assert.equal(booking.tenantId, tenant.id);
+    assert.equal(slot.tenantId, tenant.id);
+    console.log('V2 migration baseline', JSON.stringify({ schema: url.searchParams.get('schema'), tenant, owner, rules, openSlot, bookedSlot: slot, booking: { id: booking.id, tenantId: booking.tenantId, slotId: booking.slotId } }));
+  }
   console.log('Verified browser signup, save, generate, reload, two-tab 201/409, API restart, JWT and cookie persistence, logout, wrong password and second signup.');
 });

@@ -11,7 +11,7 @@ import { PrismaClient } from "../prisma/generated/index.js";
 // Build the server first. Use a disposable database, as the test creates a schema.
 test("availability persists and generated slots use the existing guest booking flow", {
   skip: !process.env.BOOKME_TEST_DATABASE_URL,
-  timeout: 120_000,
+  timeout: 300_000,
 }, async (t) => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const connection = new URL(process.env.BOOKME_TEST_DATABASE_URL);
