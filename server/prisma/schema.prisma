@@ -18,6 +18,12 @@ model Tenant {
   bookings         Booking[]
   users            User[]
   availabilityRules AvailabilityRule[]
+  invitations      Invitation[]
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
 }
 
 model Slot {
@@ -28,7 +34,8 @@ model Slot {
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   booking   Booking?
 
-  @@index([tenantId, startsAt])
+  @@unique([tenantId, startsAt])
+  @@unique([tenantId, id])
 }
 
 model Booking {
@@ -38,7 +45,9 @@ model Booking {
   guestName  String
   guestEmail String
   tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  slot       Slot   @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  slot       Slot   @relation(fields: [tenantId, slotId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, slotId])
 }
 
 model User {
@@ -46,8 +55,27 @@ model User {
   email         String         @unique
   passwordHash  String
   tenantId      String
+  // Keep v2 signup working until v3 signup assigns the role explicitly.
+  role          UserRole       @default(ADMIN)
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
+  invitations   Invitation[]
+}
+
+model Invitation {
+  id          String   @id @default(cuid())
+  tenantId    String
+  email       String
+  role        UserRole
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdById String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, email])
 }
 
 model RefreshToken {
