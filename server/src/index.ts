@@ -38,6 +38,7 @@ const prisma = new PrismaClient();
 const port = env.PORT ?? "5000";
 
 const INVALID_CREDENTIALS = "Invalid email or password";
+const SIGNUP_CONFLICT = "Email or business slug is already in use";
 
 app.use(
   cors({
@@ -55,7 +56,8 @@ const createBookingSchema = z.object({
 });
 
 const signupSchema = z.object({
-  name: z.string().trim().min(1),
+  businessName: z.string().trim().min(1),
+  slug: z.string().max(63).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   email: z.email(),
   password: z.string().min(8),
 });
@@ -147,55 +149,45 @@ app.post("/api/auth/signup", async (req, res) => {
     return;
   }
 
-  const email = parsed.data.email.toLowerCase();
-
-  const [existingUser, tenant] = await Promise.all([
-    prisma.user.findFirst({ select: { id: true } }),
-    prisma.tenant.findUnique({ where: { slug: "demo-studio" }, select: { id: true } }),
-  ]);
-  if (existingUser) {
-    res.status(409).json({ error: "User already exists" });
+  const { businessName, slug, email: submittedEmail, password } = parsed.data;
+  if (slug === "demo-studio") {
+    res.status(409).json({ error: SIGNUP_CONFLICT });
     return;
   }
-
-  if (!tenant) {
-    res.status(500).json({ error: "Tenant not found" });
-    return;
-  }
+  const email = submittedEmail.toLowerCase();
 
   // Hash before opening the transaction so bcrypt does not hold a DB connection.
-  const passwordHash = await hashPassword(parsed.data.password);
+  const passwordHash = await hashPassword(password);
   let signup;
   try {
     signup = await prisma.$transaction(
       async (tx) => {
-        // Recheck inside the transaction: the earlier check is only a fast path.
-        if (await tx.user.findFirst({ select: { id: true } })) return null;
+        const tenant = await tx.tenant.create({
+          data: { name: businessName, slug },
+          select: { id: true },
+        });
         const user = await tx.user.create({
-          data: { email, passwordHash, tenantId: tenant.id },
+          data: { email, passwordHash, tenantId: tenant.id, role: "ADMIN" },
           select: { id: true, email: true, tenantId: true },
         });
         const publish = await stageSession(user, tx);
         return { user, publish };
       },
-      serializableOptions,
+      // The unique indexes settle signup conflicts without serializing unrelated signups.
+      { ...serializableOptions, isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
-      (error.code === "P2034" || error.code === "P2002")
+      error.code === "P2002" &&
+      Array.isArray(error.meta?.target) &&
+      (error.meta.target.includes("email") || error.meta.target.includes("slug"))
     ) {
-      // A concurrent signup won the serialization or unique-email conflict.
-      res.status(409).json({ error: "User already exists" });
+      res.status(409).json({ error: SIGNUP_CONFLICT });
       return;
     }
     throw error;
   }
-  if (!signup) {
-    res.status(409).json({ error: "User already exists" });
-    return;
-  }
-
   const { user, publish } = signup;
   const { accessToken } = publish(res);
   res
