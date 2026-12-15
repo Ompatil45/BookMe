@@ -64,6 +64,8 @@ test("business signup is validated and atomic", {
   assert.equal(ready, true, "Test API must start");
 
   const authUrl = `http://127.0.0.1:${env.PORT}/api/auth`;
+  const setup = await fetch(`${authUrl}/setup`, { signal: AbortSignal.timeout(10_000) });
+  assert.equal(setup.status, 404);
   const password = randomBytes(18).toString("hex");
   const post = (route, body) => fetch(`${authUrl}/${route}`, {
     method: "POST",
