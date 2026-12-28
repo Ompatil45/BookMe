@@ -238,9 +238,17 @@ app.post("/api/auth/logout", async (req, res) => {
   res.status(204).send();
 });
 
-app.get("/api/me", requireAuth(prisma), (req: AuthenticatedRequest, res) => {
-  const { id, email, tenantId } = req.authUser!;
-  res.json({ id, email, tenantId });
+app.get("/api/me", requireAuth(prisma), async (req: AuthenticatedRequest, res) => {
+  const { id, email, tenantId, role } = req.authUser!;
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { name: true, slug: true },
+  });
+  if (!tenant) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  res.json({ id, email, tenantId, role, tenant });
 });
 
 app.use("/api", createAvailabilityRouter(prisma));

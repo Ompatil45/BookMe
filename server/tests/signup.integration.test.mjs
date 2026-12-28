@@ -116,7 +116,10 @@ test("business signup is validated and atomic", {
         signal: AbortSignal.timeout(30_000),
       });
       assert.equal(me.status, 200);
-      assert.deepEqual(await me.json(), { ...user, tenantId: row.tenantId });
+      assert.deepEqual(await me.json(), {
+        ...user, tenantId: row.tenantId, role: "ADMIN",
+        tenant: { name: "Test Studio", slug: studioSlugs[index] },
+      });
     }
     assert.deepEqual(await counts(), [2, 2, 2]);
 

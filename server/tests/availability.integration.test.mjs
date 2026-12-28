@@ -117,6 +117,10 @@ test("availability persists and generated slots use the existing guest booking f
   const range = { from: date(springSunday - 1), to: date(springSunday) };
   // Reuse the same token as permissions change in Postgres.
   await db.user.update({ where: { id: owner.id }, data: { role: "STAFF" } });
+  assert.deepEqual(await request("GET", "/me", 200), {
+    id: owner.id, email: owner.email, tenantId: tenant.id, role: "STAFF",
+    tenant: { name: tenant.name, slug: tenant.slug },
+  });
   assert.deepEqual(await request("GET", "/availability", 200), availability);
   await request("PUT", "/availability", 403, { body: { ...availability, rules: [] } });
   await request("POST", "/slots/generate", 403, { body: range });

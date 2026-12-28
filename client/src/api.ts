@@ -32,7 +32,13 @@ export type Booking = {
   endsAt: string;
 };
 
-export type Owner = { id: string; email: string; tenantId: string };
+export type Owner = {
+  id: string;
+  email: string;
+  tenantId: string;
+  role: "ADMIN" | "STAFF";
+  tenant: { name: string; slug: string };
+};
 export type SlotMinutes = 15 | 30 | 45 | 60;
 export type AvailabilityRule = { weekday: number; startMin: number; endMin: number };
 export type Availability = {
