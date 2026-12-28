@@ -59,10 +59,10 @@ const availabilitySelect = {
 
 type TenantAvailability = Prisma.TenantGetPayload<{ select: typeof availabilitySelect }>;
 
-function readOwnerAvailability(db: Pick<PrismaClient, "user">, userId: string) {
-  return db.user.findUnique({
-    where: { id: userId },
-    select: { tenant: { select: availabilitySelect } },
+function readAvailability(db: Pick<PrismaClient, "tenant">, tenantId: string) {
+  return db.tenant.findUnique({
+    where: { id: tenantId },
+    select: availabilitySelect,
   });
 }
 
@@ -126,12 +126,13 @@ function slotCandidates(
 export function createAvailabilityRouter(prisma: PrismaClient) {
   const router = Router();
 
-  router.get("/availability", requireAuth, async (req: AuthenticatedRequest, res) => {
-    const [user] = await prisma.$transaction(
-      [readOwnerAvailability(prisma, req.authUser!.id)],
+  const requireAdmin = requireAuth(prisma, "ADMIN");
+
+  router.get("/availability", requireAuth(prisma), async (req: AuthenticatedRequest, res) => {
+    const [tenant] = await prisma.$transaction(
+      [readAvailability(prisma, req.authUser!.tenantId)],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    const tenant = user?.tenant;
     if (!tenant) {
       res.status(401).json({ error: "Unauthorized" });
       return;
@@ -140,7 +141,7 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
     res.json({ timezone, slotMinutes, rules });
   });
 
-  router.put("/availability", requireAuth, async (req: AuthenticatedRequest, res) => {
+  router.put("/availability", requireAdmin, async (req: AuthenticatedRequest, res) => {
     const parsed = availabilitySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Invalid body" });
@@ -149,30 +150,20 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
 
     const { timezone, slotMinutes, rules } = parsed.data;
     rules.sort((a, b) => a.weekday - b.weekday);
-    const saved = await serializable(prisma, async (tx) => {
-      const user = await tx.user.findUnique({
-        where: { id: req.authUser!.id },
-        select: { tenantId: true },
-      });
-      if (!user) return null;
-
-      await tx.tenant.update({ where: { id: user.tenantId }, data: { timezone, slotMinutes } });
-      await tx.availabilityRule.deleteMany({ where: { tenantId: user.tenantId } });
+    const { tenantId } = req.authUser!;
+    await serializable(prisma, async (tx) => {
+      await tx.tenant.update({ where: { id: tenantId }, data: { timezone, slotMinutes } });
+      await tx.availabilityRule.deleteMany({ where: { tenantId } });
       if (rules.length > 0) {
         await tx.availabilityRule.createMany({
-          data: rules.map((rule) => ({ ...rule, tenantId: user.tenantId })),
+          data: rules.map((rule) => ({ ...rule, tenantId })),
         });
       }
-      return { timezone, slotMinutes, rules };
     });
-    if (!saved) {
-      res.status(401).json({ error: "Unauthorized" });
-      return;
-    }
-    res.json(saved);
+    res.json({ timezone, slotMinutes, rules });
   });
 
-  router.post("/slots/generate", requireAuth, async (req: AuthenticatedRequest, res) => {
+  router.post("/slots/generate", requireAdmin, async (req: AuthenticatedRequest, res) => {
     const parsed = generationSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: "Invalid body" });
@@ -180,7 +171,7 @@ export function createAvailabilityRouter(prisma: PrismaClient) {
     }
 
     const created = await serializable(prisma, async (tx) => {
-      const tenant = (await readOwnerAvailability(tx, req.authUser!.id))?.tenant;
+      const tenant = await readAvailability(tx, req.authUser!.tenantId);
       if (!tenant) return null;
 
       const slots = slotCandidates(tenant, parsed.data, Date.now());

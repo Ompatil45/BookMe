@@ -38,7 +38,7 @@ test("availability persists and generated slots use the existing guest booking f
   const tenant = await db.tenant.create({ data: { name: "Availability Test", slug: "demo-studio" } });
   const otherTenant = await db.tenant.create({ data: { name: "Other", slug: "other" } });
   const owner = await db.user.create({
-    data: { email: "owner@example.com", passwordHash: "unused", tenantId: tenant.id },
+    data: { email: "owner@example.com", passwordHash: "unused", tenantId: tenant.id, role: "ADMIN" },
   });
   // Use an old tenant claim to verify that routing uses the user's current row.
   const token = jwt.sign({ tenantId: otherTenant.id }, env.JWT_ACCESS_SECRET, {
@@ -115,6 +115,14 @@ test("availability persists and generated slots use the existing guest booking f
   const springSunday = 8 + (7 - marchFirst.getUTCDay()) % 7;
   const date = day => `${year}-03-${String(day).padStart(2, "0")}`;
   const range = { from: date(springSunday - 1), to: date(springSunday) };
+  // Reuse the same token as permissions change in Postgres.
+  await db.user.update({ where: { id: owner.id }, data: { role: "STAFF" } });
+  assert.deepEqual(await request("GET", "/availability", 200), availability);
+  await request("PUT", "/availability", 403, { body: { ...availability, rules: [] } });
+  await request("POST", "/slots/generate", 403, { body: range });
+  assert.deepEqual(await request("GET", "/availability", 200), availability);
+  assert.equal(await db.slot.count(), 0);
+  await db.user.update({ where: { id: owner.id }, data: { role: "ADMIN" } });
   for (const invalid of [
     { from: range.to, to: range.from },
     { from: `${year}-02-30`, to: range.to },
@@ -209,4 +217,8 @@ test("availability persists and generated slots use the existing guest booking f
   const original = await db.slot.findUniqueOrThrow({ where: { id: slot.id } });
   assert.equal(original.startsAt.toISOString(), slot.startsAt);
   assert.equal(original.endsAt.toISOString(), slot.endsAt);
+
+  await db.user.delete({ where: { id: owner.id } });
+  await request("GET", "/me", 401);
+  await request("GET", "/availability", 401);
 });

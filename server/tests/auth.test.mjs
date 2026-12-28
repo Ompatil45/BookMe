@@ -62,11 +62,15 @@ function database() {
   };
 }
 
-function authenticate(token) {
+async function authenticate(token, currentUser, role) {
   const req = { get: () => token };
   const res = response();
   let nextCalls = 0;
-  requireAuth(req, res, () => nextCalls++);
+  const db = { user: { findUnique: async ({ where }) => {
+    assert.deepEqual(where, { id: user.id });
+    return currentUser;
+  } } };
+  await requireAuth(db, role)(req, res, () => nextCalls++);
   return { req, res, nextCalls };
 }
 
@@ -95,11 +99,18 @@ test("session stores only a hash and issues the expected cookie and JWT", async 
   assert.ok(Math.abs(cookie.options.expires - Date.now() - 7 * 86400000) < 5000);
   const payload = jwt.verify(accessToken, process.env.JWT_ACCESS_SECRET);
   assert.equal(payload.exp - payload.iat, 900);
-  assert.deepEqual(authenticate(`Bearer ${accessToken}`).req.authUser, user);
-  assert.equal(authenticate(`Bearer ${accessToken}`).nextCalls, 1);
+  const current = { ...user, tenantId: "current-tenant", role: "STAFF", email: "staff@example.com" };
+  const header = `Bearer ${accessToken}`;
+  const accepted = await authenticate(header, current);
+  assert.deepEqual(accepted.req.authUser, current);
+  assert.equal(accepted.nextCalls, 1);
+  const denied = await authenticate(header, current, "ADMIN");
+  assert.equal(denied.res.statusCode, 403);
+  assert.equal(denied.nextCalls, 0);
+  assert.equal((await authenticate(header, null)).res.statusCode, 401);
 });
 
-test("middleware rejects missing, malformed, forged, expired and invalid claims", () => {
+test("middleware rejects missing, malformed, forged, expired and invalid claims", async () => {
   const sign = (payload, options = {}, key = process.env.JWT_ACCESS_SECRET) =>
     jwt.sign(payload, key, { issuer: "bookme", audience: "bookme-api",
       expiresIn: 900, ...options });
@@ -110,7 +121,7 @@ test("middleware rejects missing, malformed, forged, expired and invalid claims"
     `Bearer ${sign({ sub: user.id })}`,
     `Bearer ${sign(claims, { audience: "other-api" })}`,
     `Bearer ${jwt.sign(claims, process.env.JWT_ACCESS_SECRET)}`]) {
-    const result = authenticate(header);
+    const result = await authenticate(header, user);
     assert.equal(result.res.statusCode, 401);
     assert.deepEqual(result.res.body, { error: "Unauthorized" });
     assert.equal(result.nextCalls, 0);

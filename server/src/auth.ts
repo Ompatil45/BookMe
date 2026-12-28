@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import type { CookieOptions, NextFunction, Request, Response } from "express";
-import { Prisma, type PrismaClient } from "../prisma/generated/index.js";
+import { Prisma, type PrismaClient, type UserRole } from "../prisma/generated/index.js";
 import { serializableOptions } from "./transaction.js";
 
 const ACCESS_SECONDS = 15 * 60;
@@ -13,7 +13,7 @@ const TOKEN_AUDIENCE = "bookme-api";
 type AuthUser = { id: string; tenantId: string };
 
 export interface AuthenticatedRequest extends Request {
-  authUser?: AuthUser;
+  authUser?: AuthUser & { email: string; role: UserRole };
 }
 
 // index.ts loads dotenv after importing this module, so read secrets at call time.
@@ -189,40 +189,54 @@ export async function revokeRefreshSession(
   clearRefreshCookie(res);
 }
 
-export function requireAuth(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction,
-): void {
-  // A missing server secret is a configuration error, not a bad credential.
-  const accessSecret = secret("JWT_ACCESS_SECRET");
-  const match = /^Bearer ([^\s]+)$/i.exec(req.get("Authorization") ?? "");
-  if (!match) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-
-  try {
-    const payload = jwt.verify(match[1]!, accessSecret, {
-      algorithms: ["HS256"],
-      issuer: TOKEN_ISSUER,
-      audience: TOKEN_AUDIENCE,
-    });
-    if (
-      typeof payload === "string" ||
-      typeof payload.sub !== "string" ||
-      !payload.sub ||
-      typeof payload.tenantId !== "string" ||
-      !payload.tenantId ||
-      typeof payload.exp !== "number"
-    ) {
+export function requireAuth(prisma: Pick<PrismaClient, "user">, requiredRole?: UserRole) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    // A missing server secret is a configuration error, not a bad credential.
+    const accessSecret = secret("JWT_ACCESS_SECRET");
+    const match = /^Bearer ([^\s]+)$/i.exec(req.get("Authorization") ?? "");
+    if (!match) {
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
-    req.authUser = { id: payload.sub, tenantId: payload.tenantId };
-  } catch {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  next();
+
+    let userId: string;
+    try {
+      const payload = jwt.verify(match[1]!, accessSecret, {
+        algorithms: ["HS256"],
+        issuer: TOKEN_ISSUER,
+        audience: TOKEN_AUDIENCE,
+      });
+      if (
+        typeof payload === "string" ||
+        typeof payload.sub !== "string" ||
+        !payload.sub ||
+        typeof payload.tenantId !== "string" ||
+        !payload.tenantId ||
+        typeof payload.exp !== "number"
+      ) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      userId = payload.sub;
+    } catch {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    // Membership and permissions can change while an access token is still valid.
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, tenantId: true, role: true },
+    });
+    if (!user) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    if (requiredRole && user.role !== requiredRole) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    req.authUser = user;
+    next();
+  };
 }
