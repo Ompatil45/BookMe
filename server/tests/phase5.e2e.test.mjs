@@ -17,7 +17,6 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
   assert.equal(migration.status, 0, migration.stderr);
   const db = new PrismaClient({ datasourceUrl: url.href });
   t.after(() => db.$disconnect());
-  await db.tenant.create({ data: { name: 'Phase 5', slug: 'demo-studio' } });
   const reservation = netServer().listen(0, '127.0.0.1');
   await once(reservation, 'listening');
   env.PORT = String(reservation.address().port);
@@ -42,10 +41,14 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
   const page = await context.newPage();
   page.setDefaultTimeout(45000);
   const email = 'phase5@example.com', password = randomBytes(20).toString('hex');
-  let accessToken;
-  page.on('response', async r => { if(r.url().endsWith('/auth/signup') && r.status()===201) accessToken=(await r.json()).accessToken; });
-  await page.goto(`${base}/signup`);
-  await page.getByLabel('Name', { exact: true }).fill('Owner');
+  // Until the v3 signup screen ships, use the API and make this fixture the legacy demo.
+  const signup = await context.request.post(`${base}/api/auth/signup`, {
+    data: { businessName: 'Phase 5', slug: 'phase-five', email, password },
+  });
+  assert.equal(signup.status(), 201);
+  const { accessToken } = await signup.json();
+  await db.tenant.update({ where: { slug: 'phase-five' }, data: { slug: 'demo-studio' } });
+  await page.goto(`${base}/login`);
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.locator('#owner-password').fill(password);
   await page.locator('button[type=submit]').click();
@@ -56,6 +59,8 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
     await page.getByLabel(`${day} start time`).fill('09:00');
     await page.getByLabel(`${day} end time`).fill('10:00');
   }
+  // Simulate an expired access token. Same-account refresh must retry once.
+  await page.route('**/api/availability', route => route.fulfill({ status: 401 }), { times: 1 });
   await page.getByRole('button', { name: 'Save changes', exact:true }).click();
   await page.locator('#weekly-hours').getByText('Weekly hours saved.', { exact:true }).waitFor();
   const generate = async () => {
@@ -105,7 +110,7 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
   await page.locator('button[type=submit]').click();
   assert.equal((await rejected).status(),401);
   assert.equal((await context.cookies()).filter(c=>c.name==='refreshToken').length,0);
-  assert.equal((await api('/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Second',email:'second@example.com',password})})).status,409);
+  assert.equal((await api('/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({businessName:'Second',slug:'demo-studio',email:'second@example.com',password})})).status,409);
   if (process.env.BOOKME_CAPTURE_V2_BASELINE === '1') {
     const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: 'demo-studio' }, select: { id: true, slug: true, timezone: true, slotMinutes: true } });
     const owner = await db.user.findFirstOrThrow({ where: { tenantId: tenant.id }, select: { id: true, tenantId: true } });
@@ -116,5 +121,29 @@ test('Phase 5: browser booking, session restoration and API restart', { timeout:
     assert.equal(slot.tenantId, tenant.id);
     console.log('V2 migration baseline', JSON.stringify({ schema: url.searchParams.get('schema'), tenant, owner, rules, openSlot, bookedSlot: slot, booking: { id: booking.id, tenantId: booking.tenantId, slotId: booking.slotId } }));
   }
-  console.log('Verified browser signup, save, generate, reload, two-tab 201/409, API restart, JWT and cookie persistence, logout, wrong password and second signup.');
+  await page.locator('#owner-password').fill(password);
+  await page.locator('button[type=submit]').click();
+  await page.getByLabel('Business timezone').fill('Europe/Paris');
+  const other = await context.newPage();
+  await other.goto(`${base}/login`);
+  const second = await other.evaluate(async password => {
+    const response = await fetch('/api/auth/signup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ businessName: 'Second', slug: 'second', email: 'second@example.com', password }),
+    });
+    return response.status;
+  }, password);
+  assert.equal(second, 201);
+  const before = await db.tenant.findUniqueOrThrow({ where: { slug: 'second' } });
+  let writes = 0;
+  page.on('request', request => { if (request.method() === 'PUT') writes++; });
+  await page.route('**/api/availability', route => route.fulfill({ status: 401 }), { times: 1 });
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await page.waitForURL('**/login');
+  assert.equal(writes, 1);
+  assert.deepEqual(await db.tenant.findUniqueOrThrow({ where: { slug: 'second' } }), before);
+  assert.equal(await db.availabilityRule.count({ where: { tenantId: before.id } }), 0);
+  await other.goto(`${base}/dashboard`);
+  await other.getByLabel('Business timezone').waitFor();
+  assert.equal(await other.locator('.owner-email').textContent(), 'second@example.com');
 });

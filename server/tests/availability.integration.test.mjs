@@ -149,12 +149,25 @@ test("availability persists and generated slots use the existing guest booking f
     `${range.to}T13:00:00.000Z`, `${range.to}T13:30:00.000Z`,
   ]);
   const [slot] = publicSlots;
+  const otherSlot = await db.slot.create({
+    data: { tenantId: otherTenant.id, startsAt: slot.startsAt, endsAt: slot.endsAt },
+  });
+  assert.deepEqual(await list(), publicSlots);
+  assert.deepEqual(await request("GET", `/slots?tenantId=${otherTenant.id}&slug=other`, 200), publicSlots);
   const booking = {
     authenticated: false,
     body: { slotId: slot.id, guestName: "Guest", guestEmail: "guest@example.com" },
   };
-  await request("POST", "/bookings", 201, booking);
-  await request("POST", "/bookings", 409, booking);
+  const foreignBooking = {
+    ...booking, body: { ...booking.body, slotId: otherSlot.id, tenantId: otherTenant.id, slug: "other" },
+  };
+  assert.deepEqual(await request("POST", "/bookings", 404, foreignBooking), { error: "Slot not found" });
+  assert.equal(await db.booking.count({ where: { slotId: otherSlot.id } }), 0);
+  const confirmation = await request("POST", "/bookings", 201, booking);
+  assert.deepEqual(confirmation, {
+    id: confirmation.id, slotId: slot.id, startsAt: slot.startsAt, endsAt: slot.endsAt,
+  });
+  assert.deepEqual(await request("POST", "/bookings", 409, booking), { error: "Slot already booked" });
   assert.deepEqual(await request("POST", "/slots/generate", 201, { body: range }), { created: 0 });
   assert.deepEqual(await list(), publicSlots.slice(1));
 
@@ -225,4 +238,8 @@ test("availability persists and generated slots use the existing guest booking f
   await db.user.delete({ where: { id: owner.id } });
   await request("GET", "/me", 401);
   await request("GET", "/availability", 401);
+  await db.tenant.update({ where: { id: tenant.id }, data: { slug: "former-demo" } });
+  assert.deepEqual(await list(), []);
+  await request("POST", "/bookings", 404, foreignBooking);
+  assert.equal(await db.booking.count({ where: { tenantId: otherTenant.id } }), 0);
 });

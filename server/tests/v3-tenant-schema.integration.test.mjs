@@ -57,7 +57,12 @@ test("v3 fresh migration enforces tenant and booking constraints", {
   await db.booking.create({ data: { tenantId: studioB.id, slotId: slotB.id, ...guest } });
   assert.equal(await db.booking.count(), 2);
 
-  const admin = await db.user.create({ data: { tenantId: studioA.id, email: "admin@example.com", passwordHash: "fixture" } });
+  const [roleColumn] = await db.$queryRaw`
+    SELECT column_default, is_nullable FROM information_schema.columns
+    WHERE table_schema = ${url.searchParams.get("schema")} AND table_name = 'User' AND column_name = 'role'
+  `;
+  assert.deepEqual(roleColumn, { column_default: null, is_nullable: "NO" });
+  const admin = await db.user.create({ data: { tenantId: studioA.id, email: "admin@example.com", passwordHash: "fixture", role: "ADMIN" } });
   assert.equal(admin.role, "ADMIN");
   const staff = await db.user.create({ data: { tenantId: studioA.id, email: "staff@example.com", passwordHash: "fixture", role: "STAFF" } });
   assert.equal(staff.role, "STAFF");

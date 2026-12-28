@@ -32,6 +32,7 @@ export function AuthPage({ mode }: { mode: "signup" | "login" }) {
     if (signup && !name) messages.name = "Enter your name.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) messages.email = "Enter a valid email address.";
     if (!password) messages.password = "Enter your password.";
+    else if (new TextEncoder().encode(password).length > 72) messages.password = "Use at most 72 bytes. Some characters take more than one byte.";
     else if (signup && password.length < 8) messages.password = "Use at least 8 characters.";
     setInvalid(messages);
     const firstInvalid = Object.keys(messages)[0];

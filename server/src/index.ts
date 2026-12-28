@@ -39,6 +39,7 @@ const port = env.PORT ?? "5000";
 
 const INVALID_CREDENTIALS = "Invalid email or password";
 const SIGNUP_CONFLICT = "Email or business slug is already in use";
+const DEMO_SLUG = "demo-studio";
 
 app.use(
   cors({
@@ -55,21 +56,28 @@ const createBookingSchema = z.object({
   guestEmail: z.email(),
 });
 
+// bcrypt ignores bytes after the first 72, including partial UTF-8 characters.
+const passwordSchema = z.string().min(1).refine(value => Buffer.byteLength(value, "utf8") <= 72);
+
 const signupSchema = z.object({
   businessName: z.string().trim().min(1),
   slug: z.string().max(63).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   email: z.email(),
-  password: z.string().min(8),
+  password: passwordSchema.min(8),
 });
 
 const loginSchema = z.object({
   email: z.email(),
-  password: z.string().min(1),
+  password: passwordSchema,
 });
 
 app.get("/api/slots", async (_req, res) => {
   const slots = await prisma.slot.findMany({
-    where: { startsAt: { gt: new Date() }, booking: { is: null } },
+    where: {
+      tenant: { slug: DEMO_SLUG },
+      startsAt: { gt: new Date() },
+      booking: { is: null },
+    },
     orderBy: { startsAt: "asc" },
     select: {
       id: true,
@@ -98,7 +106,10 @@ app.post("/api/bookings", async (req, res) => {
 
   const { slotId, guestName, guestEmail } = parsed.data;
 
-  const slot = await prisma.slot.findUnique({ where: { id: slotId } });
+  const slot = await prisma.slot.findUnique({
+    where: { id: slotId, tenant: { slug: DEMO_SLUG } },
+    select: { id: true, tenantId: true, startsAt: true, endsAt: true },
+  });
   if (!slot) {
     res.status(404).json({ error: "Slot not found" });
     return;
@@ -145,7 +156,7 @@ app.post("/api/auth/signup", async (req, res) => {
   }
 
   const { businessName, slug, email: submittedEmail, password } = parsed.data;
-  if (slug === "demo-studio") {
+  if (slug === DEMO_SLUG) {
     res.status(409).json({ error: SIGNUP_CONFLICT });
     return;
   }

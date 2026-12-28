@@ -14,13 +14,26 @@ function withCookieLock<T>(request: () => Promise<T>) {
 function useSessionState(restoreOnLoad: boolean) {
   const [state, setState] = useState<SessionState>(restoreOnLoad ? "loading" : "signed-out");
   const token = useRef<string | null>(null);
+  const owner = useRef<Owner | null>(null);
   const refreshing = useRef<Promise<string | null> | null>(null);
 
   const refresh = useCallback(() => {
     if (refreshing.current) return refreshing.current;
-    refreshing.current = withCookieLock(() =>
-      api.post<{ accessToken: string }>("/auth/refresh", undefined, { withCredentials: true }),
-    ).then(({ data }) => {
+    const expected = owner.current;
+    refreshing.current = withCookieLock(async () => {
+      const { data } = await api.post<{ accessToken: string }>("/auth/refresh", undefined, { withCredentials: true });
+      // Another tab may have replaced the shared cookie while this dashboard was open.
+      if (expected) {
+        const { data: current } = await api.get<Owner>("/me", {
+          headers: { Authorization: `Bearer ${data.accessToken}` },
+        });
+        if (current.id !== expected.id || current.tenantId !== expected.tenantId) {
+          token.current = null;
+          owner.current = null;
+          setState("signed-out");
+          return null;
+        }
+      }
       token.current = data.accessToken;
       setState("signed-in");
       return data.accessToken;
@@ -43,12 +56,14 @@ function useSessionState(restoreOnLoad: boolean) {
       api.post<{ accessToken: string }>(`/auth/${mode}`, credentials, { withCredentials: true }),
     );
     token.current = data.accessToken;
+    owner.current = null;
     setState("signed-in");
   }, []);
 
   const signOut = useCallback(async () => {
     await withCookieLock(() => api.post("/auth/logout", undefined, { withCredentials: true }));
     token.current = null;
+    owner.current = null;
     setState("signed-out");
   }, []);
 
@@ -59,6 +74,7 @@ function useSessionState(restoreOnLoad: boolean) {
     signal?: AbortSignal,
   ) => {
     const firstToken = token.current;
+    const expected = owner.current;
     const send = async (accessToken: string) => {
       const response = await api.request<T>({
         method, url, data, signal, headers: { Authorization: `Bearer ${accessToken}` },
@@ -70,8 +86,15 @@ function useSessionState(restoreOnLoad: boolean) {
       return await send(firstToken);
     } catch (error) {
       if (statusOf(error) !== 401) throw error;
+      if (!expected) {
+        if (token.current === firstToken) {
+          token.current = null;
+          setState("signed-out");
+        }
+        throw error;
+      }
       const nextToken = token.current === firstToken ? await refresh() : token.current;
-      if (!nextToken) throw error;
+      if (!nextToken || owner.current !== expected) throw error;
       try {
         return await send(nextToken);
       } catch (retryError) {
@@ -89,7 +112,11 @@ function useSessionState(restoreOnLoad: boolean) {
     authenticate,
     signOut,
     retry: async () => { setState("loading"); await refresh(); },
-    getOwner: (signal?: AbortSignal) => request<Owner>("GET", "/me", undefined, signal),
+    getOwner: async (signal?: AbortSignal) => {
+      const current = await request<Owner>("GET", "/me", undefined, signal);
+      if (!signal?.aborted) owner.current = current;
+      return current;
+    },
     getAvailability: (signal?: AbortSignal) => request<Availability>("GET", "/availability", undefined, signal),
     saveAvailability: (data: Availability) => request<Availability>("PUT", "/availability", data),
     generateSlots: (range: DateRange) => request<{ created: number }>("POST", "/slots/generate", range),

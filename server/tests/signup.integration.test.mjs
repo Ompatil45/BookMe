@@ -95,6 +95,7 @@ test("business signup is validated and atomic", {
 
   await t.test("distinct businesses can sign up concurrently and receive usable sessions", async () => {
     const studioSlugs = ["studio-1", "studio-2"];
+    const sessions = [];
     const responses = await Promise.all(studioSlugs.map((slug) =>
       signup(slug, `${slug.toUpperCase()}@example.com`, { role: "STAFF" }),
     ));
@@ -102,6 +103,10 @@ test("business signup is validated and atomic", {
       assert.equal(response.status, 201);
       assert.match(response.headers.get("set-cookie") ?? "", /refreshToken=.*HttpOnly/i);
       const { user, accessToken } = await response.json();
+      sessions.push({
+        Authorization: `Bearer ${accessToken}`,
+        Cookie: response.headers.get("set-cookie").split(";")[0],
+      });
       const row = await db.user.findUniqueOrThrow({
         where: { id: user.id }, include: { tenant: true, refreshTokens: true },
       });
@@ -123,6 +128,29 @@ test("business signup is validated and atomic", {
     }
     assert.deepEqual(await counts(), [2, 2, 2]);
 
+    const api = `http://127.0.0.1:${env.PORT}/api`;
+    const schedule = async (headers, path, method = "GET", body) => {
+      const response = await fetch(`${api}/${path}`, {
+        method, headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      });
+      assert.equal(response.status, method === "POST" ? 201 : 200);
+      return response.json();
+    };
+    const [first, second] = sessions;
+    const original = await schedule(second, "availability");
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const date = tomorrow.toISOString().slice(0, 10);
+    const hours = {
+      timezone: "UTC", slotMinutes: 30,
+      rules: [{ weekday: tomorrow.getUTCDay(), startMin: 540, endMin: 570 }],
+    };
+    await schedule(first, "availability", "PUT", hours);
+    assert.deepEqual(await schedule(first, "slots/generate", "POST", { from: date, to: date }), { created: 1 });
+    assert.deepEqual(await schedule(second, "availability"), original);
+    assert.equal(await db.slot.count({ where: { tenant: { slug: studioSlugs[1] } } }), 0);
+    assert.deepEqual(await schedule({}, "slots"), []);
+
     const rejected = await Promise.all([
       post("login", { email: "missing@example.com", password }),
       post("login", { email: "studio-1@example.com", password: "incorrect-password" }),
@@ -135,6 +163,21 @@ test("business signup is validated and atomic", {
     const accepted = await post("login", { email: "studio-1@example.com", password });
     assert.equal(accepted.status, 200);
     assert.match(accepted.headers.get("set-cookie") ?? "", /refreshToken=/);
+  });
+
+  await t.test("signup and login enforce bcrypt's 72-byte UTF-8 boundary", async () => {
+    for (const [index, password] of ["a".repeat(72), "é".repeat(36)].entries()) {
+      const slug = `boundary-${index}`;
+      const email = `${slug}@example.com`;
+      const before = await counts();
+      assert.equal((await signup(slug, email, { password: password + "x" })).status, 400);
+      assert.deepEqual(await counts(), before);
+      assert.equal((await signup(slug, email, { password })).status, 201);
+      assert.equal((await post("login", { email, password })).status, 200);
+      const rejected = await post("login", { email, password: password + "x" });
+      assert.equal(rejected.status, 400);
+      assert.equal(rejected.headers.get("set-cookie"), null);
+    }
   });
 
   for (const conflict of ["email", "slug"]) {

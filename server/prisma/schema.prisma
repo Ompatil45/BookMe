@@ -55,8 +55,7 @@ model User {
   email         String         @unique
   passwordHash  String
   tenantId      String
-  // Keep v2 signup working until v3 signup assigns the role explicitly.
-  role          UserRole       @default(ADMIN)
+  role          UserRole
   tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
   invitations   Invitation[]

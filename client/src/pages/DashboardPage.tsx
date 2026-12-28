@@ -261,7 +261,8 @@ export function DashboardPage() {
   useEffect(() => {
     if (state !== "signed-in" || data) return;
     const controller = new AbortController();
-    Promise.all([getOwner(controller.signal), getAvailability(controller.signal)]).then(([owner, availability]) => {
+    getOwner(controller.signal).then(async (owner) => {
+      const availability = await getAvailability(controller.signal);
       if (!controller.signal.aborted) setData({ owner, availability });
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setLoadError(connectionMessage(error) ?? "Could not load availability.");
